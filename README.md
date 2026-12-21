@@ -1,6 +1,6 @@
 # Athul Krishnan — Video Editor & Videographer Portfolio
 
-A dark, animated one-page portfolio in the style of moncy.dev: a WebGL plasma-orb hero, smooth scrolling, scroll-triggered reveals, a career timeline, generative project covers, a tools marquee, and a contact section.
+A dark, animated one-page portfolio in the style of moncy.dev: a WebGL hero with an animated 3D character portrait (hologram materialise intro, particle aura, mouse parallax, scroll dissolve), smooth scrolling, scroll-triggered reveals, a career timeline, generative project covers, a tools marquee, and a contact section.
 
 Built with **React 19 + Vite + Three.js + Lenis**. All animations are hand-written CSS / shaders — no animation library required.
 
@@ -53,7 +53,7 @@ src/
   components/
     Nav.jsx                fixed nav + full-screen mobile menu
     Hero.jsx               headline, rotating role slot
-    HeroScene.jsx          Three.js plasma orb (GLSL particles + noise core)
+    HeroScene.jsx          Three.js hero: animated character plane + GLSL particle aura
     About.jsx              statement reveal, stats, ID card
     Experience.jsx         timeline
     Work.jsx               project grid
@@ -70,7 +70,8 @@ src/
 
 - **Accessibility / motion:** `prefers-reduced-motion` is respected — Lenis and the WebGL loop are disabled, reveals show instantly. The mobile menu is keyboard-operable (`Esc` closes it).
 - **Performance:** the WebGL loop pauses when the hero is off-screen or the tab is hidden, particle counts drop on mobile, and the renderer caps DPR at 2.
-- **No WebGL?** The hero falls back gracefully to the CSS gradient glows.
+- **No WebGL?** The hero falls back to a plain floating `<img>` of the character (`src/assets/hero-character.webp`).
+- **Hero character art:** replace `src/assets/hero-character.webp` with any transparent-background cutout (same approximate aspect) to swap the portrait. `HeroScene.jsx` keys its layout off the cutout's silhouette, so keep the subject centred.
 - **Theme:** dark only, by design.
 
 ## Deploy

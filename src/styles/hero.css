@@ -63,8 +63,26 @@
   width: 100%;
   height: 100%;
 }
-.hero__canvas.is-fallback {
-  display: none;
+/* DOM fallback when WebGL is unavailable */
+.hero__char-fallback {
+  position: absolute;
+  right: 4%;
+  top: 50%;
+  width: min(44vw, 640px);
+  height: auto;
+  transform: translateY(-52%);
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 0 70px rgba(124, 58, 255, 0.45));
+  animation: heroCharFloat 5.5s ease-in-out infinite alternate;
+}
+@keyframes heroCharFloat {
+  from {
+    translate: 0 -10px;
+  }
+  to {
+    translate: 0 10px;
+  }
 }
 
 /* ---------- layout ---------- */
@@ -379,6 +397,13 @@
   }
   .hero__blurb {
     display: none;
+  }
+  .hero__char-fallback {
+    right: auto;
+    left: 50%;
+    top: 55%;
+    width: min(84vw, 420px);
+    transform: translate(-50%, -50%);
   }
 }
 

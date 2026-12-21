@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import characterUrl from '../assets/hero-character.webp';
 
 /* Classic 3D simplex noise (Ashima Arts / Ian McEwan, MIT) */
 const NOISE_GLSL = `
@@ -51,6 +52,10 @@ float snoise(vec3 v){
 }
 `;
 
+/* ------------------------------------------------------------------
+   Particle aura — a noise-displaced shell that wraps the character
+   and bursts outward as the hero scrolls away.
+------------------------------------------------------------------- */
 const PARTICLE_VERT = `
 uniform float uTime;
 uniform float uSize;
@@ -104,37 +109,75 @@ void main() {
 }
 `;
 
-const CORE_VERT = `
-uniform float uTime;
-varying vec3 vNormal;
-varying vec3 vView;
-varying float vNoise;
-${NOISE_GLSL}
+/* ------------------------------------------------------------------
+   Character — the cutout art rendered on a floating plane.
+   Handles the hologram materialise intro, rim-light shimmer, slice
+   glitch on entry/exit and the 2.5D pointer look-around.
+------------------------------------------------------------------- */
+const CHAR_VERT = `
+varying vec2 vUv;
 void main() {
-  float n = snoise(normal * 1.3 + vec3(0.0, 0.0, uTime * 0.32));
-  float n2 = snoise(normal * 3.1 + vec3(uTime * 0.2, 1.0, 0.0));
-  vec3 pos = position + normal * (n * 0.26 + n2 * 0.06);
-  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  vNormal = normalize(normalMatrix * normal);
-  vView = normalize(-mv.xyz);
-  vNoise = n + n2 * 0.4;
-  gl_Position = projectionMatrix * mv;
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
 
-const CORE_FRAG = `
-uniform vec3 uColorA;
-uniform vec3 uColorB;
-varying vec3 vNormal;
-varying vec3 vView;
-varying float vNoise;
+const CHAR_FRAG = `
+uniform sampler2D uTex;
+uniform float uTime;
+uniform float uIntro;
+uniform float uScroll;
+uniform float uOpacity;
+uniform vec2 uPointer;
+varying vec2 vUv;
+
+float hash(float n) { return fract(sin(n * 127.1) * 43758.5453123); }
+
 void main() {
-  float fres = pow(1.0 - clamp(dot(normalize(vNormal), normalize(vView)), 0.0, 1.0), 2.1);
-  float band = smoothstep(-0.5, 0.8, vNoise);
-  vec3 col = mix(uColorA, uColorB, band);
-  col += vec3(0.62, 0.45, 1.0) * fres * 1.9;
-  float alpha = clamp(0.14 + fres * 0.85 + band * 0.12, 0.0, 1.0);
+  vec2 uv = vUv;
+
+  /* 2.5D look-around: nudge the art against the pointer */
+  uv += uPointer * vec2(0.012, -0.007);
+
+  /* horizontal slice jitter while materialising / leaving */
+  float settle = smoothstep(0.72, 1.0, uIntro);
+  float leaving = smoothstep(0.34, 0.56, uScroll) * (1.0 - smoothstep(0.80, 1.0, uScroll));
+  float glitch = max(1.0 - settle, leaving * 0.85);
+  float slice = floor(uv.y * 46.0);
+  uv.x += (hash(slice + floor(uTime * 24.0) * 0.37) - 0.5) * 0.05 * glitch;
+
+  /* chromatic split only while glitching */
+  float split = 0.011 * glitch;
+  vec3 col;
+  col.r = texture2D(uTex, uv + vec2(split, 0.0)).r;
+  col.g = texture2D(uTex, uv).g;
+  col.b = texture2D(uTex, uv - vec2(split, 0.0)).b;
+  float texA = texture2D(uTex, uv).a;
+
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+
+  /* violet rim / backlight mask */
+  float violet = smoothstep(0.06, 0.42, col.b - col.g) * smoothstep(0.05, 0.45, lum);
+
+  /* living rim-light shimmer */
+  float wave = sin(uTime * 1.7 + vUv.y * 18.0 + vUv.x * 7.0);
+  col += vec3(0.50, 0.30, 1.0) * violet * (0.12 + 0.12 * wave);
+
+  /* pointer lights up the rim on the hovered side */
+  float side = clamp(0.5 + (uPointer.x * (vUv.x - 0.5) + uPointer.y * (vUv.y - 0.5)) * 1.6, 0.0, 1.0);
+  col += violet * vec3(0.30, 0.16, 0.55) * side * 0.45;
+
+  /* materialise bottom-up: shoulders first, hair last */
+  float appear = smoothstep(0.0, 0.28, uIntro * 1.3 - vUv.y * 0.55);
+
+  /* light scan sweeping up during the intro */
+  float scan = exp(-pow((vUv.y - (uIntro * 1.25 - 0.05)) * 16.0, 2.0)) * (1.0 - settle);
+  col += vec3(0.72, 0.52, 1.0) * scan * 0.85;
+
+  float alpha = texA * appear * (1.0 - smoothstep(0.58, 1.0, uScroll)) * uOpacity;
+  if (alpha < 0.003) discard;
   gl_FragColor = vec4(col, alpha);
+  #include <colorspace_fragment>
 }
 `;
 
@@ -188,8 +231,15 @@ void main() {
 }
 `;
 
+/* intrinsic aspect ratio of the processed cutout (hero-character.webp) */
+const CHAR_ASPECT = 1303 / 1197;
+const MOBILE_BREAKPOINT = 860;
+const INTRO_DELAY = 0.18;
+const INTRO_DURATION = 1.75;
+
 export default function HeroScene() {
   const containerRef = useRef(null);
+  const [fallback, setFallback] = useState(false);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -203,11 +253,12 @@ export default function HeroScene() {
         powerPreference: 'high-performance',
       });
     } catch {
-      container.classList.add('is-fallback');
+      setFallback(true);
       return undefined;
     }
 
     renderer.setClearColor(0x000000, 0);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     const canvas = renderer.domElement;
     canvas.setAttribute('aria-hidden', 'true');
     container.appendChild(canvas);
@@ -219,44 +270,75 @@ export default function HeroScene() {
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
     camera.position.set(0, 0, 7);
 
-    const group = new THREE.Group();
-    scene.add(group);
+    const root = new THREE.Group();
+    scene.add(root);
 
-    /* ---------- soft halo behind the orb ---------- */
+    /* aura = halo + particles + dust, scaled around the character */
+    const aura = new THREE.Group();
+    root.add(aura);
+
+    /* ---------- soft halo behind the character ---------- */
     const haloMat = new THREE.ShaderMaterial({
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
-        uColor: { value: new THREE.Color('#5a2be6') },
-        uOpacity: { value: 0.52 },
+        uColor: { value: new THREE.Color('#6a2cf2') },
+        uOpacity: { value: 0.5 },
       },
       vertexShader: HALO_VERT,
       fragmentShader: HALO_FRAG,
     });
     const halo = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 10.5), haloMat);
     halo.position.z = -1.8;
-    group.add(halo);
+    halo.renderOrder = 1;
+    aura.add(halo);
 
-    /* ---------- glowing plasma core ---------- */
-    const coreMat = new THREE.ShaderMaterial({
+    /* ---------- the character cutout ---------- */
+    const charUniforms = {
+      uTex: { value: null },
+      uTime: { value: 0 },
+      uIntro: { value: 0 },
+      uScroll: { value: 0 },
+      uOpacity: { value: 0 },
+      uPointer: { value: new THREE.Vector2(0, 0) },
+    };
+    const charMat = new THREE.ShaderMaterial({
       transparent: true,
+      depthTest: false,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      uniforms: {
-        uTime: { value: 0 },
-        uColorA: { value: new THREE.Color('#3715b3') },
-        uColorB: { value: new THREE.Color('#b46bff') },
-      },
-      vertexShader: CORE_VERT,
-      fragmentShader: CORE_FRAG,
+      uniforms: charUniforms,
+      vertexShader: CHAR_VERT,
+      fragmentShader: CHAR_FRAG,
     });
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(1.18, 24), coreMat);
-    core.frustumCulled = false;
-    group.add(core);
+    const charMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), charMat);
+    charMesh.renderOrder = 3;
+    charMesh.frustumCulled = false;
+    root.add(charMesh);
+
+    let disposed = false;
+    const texture = new THREE.TextureLoader().load(
+      characterUrl,
+      () => {
+        if (disposed) return;
+        charUniforms.uOpacity.value = 1;
+        /* with reduced motion there is no loop running — paint one frame */
+        if (reduceMotion) draw(0);
+      },
+      undefined,
+      () => {
+        if (!disposed) setFallback(true);
+      },
+    );
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    charUniforms.uTex.value = texture;
 
     /* ---------- particle shell (fibonacci sphere) ---------- */
-    const small = window.innerWidth < 860;
+    const small = window.innerWidth < MOBILE_BREAKPOINT;
     const COUNT = small ? 4600 : 8200;
     const dirs = new Float32Array(COUNT * 3);
     const seeds = new Float32Array(COUNT);
@@ -277,6 +359,7 @@ export default function HeroScene() {
 
     const particlesMat = new THREE.ShaderMaterial({
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
@@ -293,9 +376,10 @@ export default function HeroScene() {
     });
     const particles = new THREE.Points(pGeo, particlesMat);
     particles.frustumCulled = false;
-    group.add(particles);
+    particles.renderOrder = 2;
+    aura.add(particles);
 
-    /* ---------- drifting dust around the orb ---------- */
+    /* ---------- drifting dust around the character ---------- */
     const DUST = small ? 700 : 1300;
     const dustPos = new Float32Array(DUST * 3);
     const dustSeed = new Float32Array(DUST);
@@ -314,6 +398,7 @@ export default function HeroScene() {
 
     const dustMat = new THREE.ShaderMaterial({
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       uniforms: {
@@ -327,10 +412,11 @@ export default function HeroScene() {
     });
     const dust = new THREE.Points(dGeo, dustMat);
     dust.frustumCulled = false;
-    group.add(dust);
+    dust.renderOrder = 4;
+    aura.add(dust);
 
     /* ---------- state ---------- */
-    const layout = { x: 0, y: 0.1, scale: 0.8 };
+    const layout = { x: 0, y: 0, shell: 0.92, charW: 3.6, charH: 3.3 };
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
     let elapsed = 0;
     let rafId = 0;
@@ -348,24 +434,61 @@ export default function HeroScene() {
       particlesMat.uniforms.uPixelRatio.value = pr;
       dustMat.uniforms.uPixelRatio.value = pr;
 
-      const mobile = w < 860;
       const visibleH =
         2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z;
       const visibleW = visibleH * camera.aspect;
+      const worldPerPx = visibleW / w;
+
+      const mobile = w < MOBILE_BREAKPOINT;
+      let planeWpx;
+      let centerXpx;
+      let centerYpx;
 
       if (mobile) {
-        layout.scale = Math.min(0.95, visibleW / 5.9);
-        layout.x = 0;
-        layout.y = 0.1;
-        particlesMat.uniforms.uSize.value = 2.2;
-        dustMat.uniforms.uSize.value = 1.7;
+        /* centred between the name and the rotating role */
+        planeWpx = Math.min(w * 0.86, h * 0.4 * CHAR_ASPECT);
+        centerXpx = w * 0.5;
+        centerYpx = h * 0.585;
+        particlesMat.uniforms.uSize.value = 2.3;
+        dustMat.uniforms.uSize.value = 1.8;
       } else {
-        layout.scale = THREE.MathUtils.clamp(visibleW / 11, 0.72, 0.9);
-        layout.x = Math.min(2.9, (0.695 - 0.5) * visibleW);
-        layout.y = 0.1;
+        /* sit in the free space to the right of the big name */
+        const heroRect = container.getBoundingClientRect();
+        let textRight = 0;
+        /* the name is a block element, so measure its inline word spans */
+        const textEls = [
+          ...document.querySelectorAll('.hero__name .line > span'),
+          ...document.querySelectorAll('.hero__blurb'),
+        ];
+        for (const el of textEls) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            textRight = Math.max(textRight, r.right - heroRect.left);
+          }
+        }
+        const left = Math.max(textRight + w * 0.02, w * 0.5);
+        const right = w * 0.972;
+        const avail = Math.max(right - left, w * 0.28);
+        /* silhouette bounds measured from the cutout, as a fraction of its
+           width from the centre: hair −0.236…+0.285, opaque shoulders
+           −0.34…+0.416 (further down they are faded out anyway) */
+        planeWpx = Math.min(w * 0.44, h * 0.7 * CHAR_ASPECT, avail / 0.68);
+        const minCenter = left + 0.236 * planeWpx;
+        const maxCenter = right - 0.416 * planeWpx;
+        const lo = Math.min(minCenter, maxCenter);
+        const hi = Math.max(minCenter, maxCenter);
+        centerXpx = THREE.MathUtils.clamp((left + right) * 0.5, lo, hi);
+        centerYpx = h * 0.535;
         particlesMat.uniforms.uSize.value = 2.9;
         dustMat.uniforms.uSize.value = 2.0;
       }
+
+      layout.charW = planeWpx * worldPerPx;
+      layout.charH = layout.charW / CHAR_ASPECT;
+      layout.x = (centerXpx - w * 0.5) * worldPerPx;
+      layout.y = (h * 0.5 - centerYpx) * worldPerPx;
+      /* particle aura hugs the character at every size */
+      layout.shell = THREE.MathUtils.clamp(layout.charW / 3.25, 0.5, 0.95);
     };
 
     const draw = (dt) => {
@@ -381,16 +504,38 @@ export default function HeroScene() {
         1.2,
       );
 
-      coreMat.uniforms.uTime.value = time;
+      /* materialise: 0 → 1 with easeOutCubic */
+      const introT = reduceMotion
+        ? 1
+        : THREE.MathUtils.clamp((time - INTRO_DELAY) / INTRO_DURATION, 0, 1);
+      const intro = 1 - Math.pow(1 - introT, 3);
+
+      const bob = Math.sin(time * 0.9) * 0.05 * intro;
+      const drift = Math.sin(time * 0.45) * 0.03 * intro;
+
+      root.position.set(layout.x + drift, layout.y + bob - scrollFrac * 0.9, 0);
+
+      aura.scale.setScalar(layout.shell * (0.86 + 0.14 * intro));
+      aura.rotation.y = pointer.x * 0.4 + Math.sin(time * 0.12) * 0.12;
+      aura.rotation.x = -pointer.y * 0.26 + 0.05;
+
+      /* character: rise + settle, gentle float, tilt toward the pointer */
+      const introScale = 0.9 + 0.1 * intro;
+      charMesh.scale.set(layout.charW * introScale, layout.charH * introScale, 1);
+      charMesh.position.y = (1 - intro) * -0.32 + Math.sin(time * 0.75 + 0.6) * 0.035;
+      charMesh.rotation.y = pointer.x * 0.26 + Math.sin(time * 0.42) * 0.045;
+      charMesh.rotation.x = -pointer.y * 0.13 + Math.sin(time * 0.55 + 1.2) * 0.018;
+      charMesh.rotation.z = Math.sin(time * 0.5) * 0.012 - pointer.x * 0.015;
+
+      charUniforms.uTime.value = time;
+      charUniforms.uIntro.value = intro;
+      charUniforms.uScroll.value = scrollFrac;
+      charUniforms.uPointer.value.set(pointer.x, pointer.y);
+
       particlesMat.uniforms.uTime.value = time;
       particlesMat.uniforms.uScroll.value = scrollFrac;
       dustMat.uniforms.uTime.value = time;
-      haloMat.uniforms.uOpacity.value = 0.5 + Math.sin(time * 0.8) * 0.05;
-
-      group.position.set(layout.x, layout.y - scrollFrac * 0.85, 0);
-      group.scale.setScalar(layout.scale);
-      group.rotation.y = pointer.x * 0.55 + Math.sin(time * 0.12) * 0.1;
-      group.rotation.x = -pointer.y * 0.38 + 0.06;
+      haloMat.uniforms.uOpacity.value = (0.44 + Math.sin(time * 0.8) * 0.05) * (0.5 + 0.5 * intro);
 
       camera.position.x = pointer.x * 0.32;
       camera.position.y = -pointer.y * 0.22;
@@ -399,10 +544,16 @@ export default function HeroScene() {
       renderer.render(scene, camera);
     };
 
-    const loop = () => {
+    let lastNow = 0;
+    const loop = (now) => {
       rafId = requestAnimationFrame(loop);
-      if (!inView || document.hidden) return;
-      draw(1 / 60);
+      if (!inView || document.hidden) {
+        lastNow = now;
+        return;
+      }
+      const dt = lastNow ? Math.min((now - lastNow) / 1000, 0.05) : 1 / 60;
+      lastNow = now;
+      draw(dt);
     };
 
     const onPointerMove = (e) => {
@@ -439,10 +590,12 @@ export default function HeroScene() {
     ro.observe(container);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       if (io) io.disconnect();
       ro.disconnect();
       window.removeEventListener('pointermove', onPointerMove);
+      texture.dispose();
       scene.traverse((obj) => {
         if (obj.geometry) obj.geometry.dispose();
         if (obj.material) obj.material.dispose();
@@ -452,5 +605,11 @@ export default function HeroScene() {
     };
   }, []);
 
-  return <div ref={containerRef} className="hero__canvas" />;
+  return (
+    <div ref={containerRef} className={`hero__canvas${fallback ? ' is-fallback' : ''}`}>
+      {fallback && (
+        <img className="hero__char-fallback" src={characterUrl} alt="" aria-hidden="true" />
+      )}
+    </div>
+  );
 }
