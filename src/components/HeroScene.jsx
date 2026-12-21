@@ -232,7 +232,7 @@ void main() {
 `;
 
 /* intrinsic aspect ratio of the processed cutout (hero-character.webp) */
-const CHAR_ASPECT = 1303 / 1197;
+const CHAR_ASPECT = 1312 / 1199;
 const MOBILE_BREAKPOINT = 860;
 const INTRO_DELAY = 0.18;
 const INTRO_DURATION = 1.75;
@@ -470,11 +470,11 @@ export default function HeroScene() {
         const right = w * 0.972;
         const avail = Math.max(right - left, w * 0.28);
         /* silhouette bounds measured from the cutout, as a fraction of its
-           width from the centre: hair −0.236…+0.285, opaque shoulders
-           −0.34…+0.416 (further down they are faded out anyway) */
+           width from the centre: hair −0.220…+0.233, opaque shoulders
+           −0.338…+0.408 (further down they are faded out anyway) */
         planeWpx = Math.min(w * 0.44, h * 0.7 * CHAR_ASPECT, avail / 0.68);
-        const minCenter = left + 0.236 * planeWpx;
-        const maxCenter = right - 0.416 * planeWpx;
+        const minCenter = left + 0.235 * planeWpx;
+        const maxCenter = right - 0.412 * planeWpx;
         const lo = Math.min(minCenter, maxCenter);
         const hi = Math.max(minCenter, maxCenter);
         centerXpx = THREE.MathUtils.clamp((left + right) * 0.5, lo, hi);
