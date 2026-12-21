@@ -80,6 +80,12 @@ Any static host works. Build command `npm run build`, output directory `dist`.
 
 - **Vercel:** import the repo → framework preset *Vite*.
 - **Netlify:** build `npm run build`, publish `dist`.
-- **GitHub Pages:** already configured. Push the repo to GitHub, then open **Settings → Pages → Source** and choose **GitHub Actions**. Every push to `main` runs [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) and publishes the site at `https://<username>.github.io/<repo>/`.
+- **GitHub Pages:** already live at `https://thrikkanan.github.io/anima-portfolio-/`. The built site is published to the `gh-pages` branch, and **Settings → Pages → Source** is set to *Deploy from a branch → gh-pages / (root)*.
 
-  The build uses relative asset paths (`base: './'` in `vite.config.js`), so it works at any repo name or sub-path — no config change needed. For a user site repo named `<username>.github.io` the URL is simply `https://<username>.github.io/`.
+  To publish an update after editing content:
+
+  ```bash
+  npm run deploy      # builds dist/ and pushes it to the gh-pages branch
+  ```
+
+  The build uses relative asset paths (`base: './'` in `vite.config.js`) and `public/.nojekyll`, so it works at any repo name or sub-path — no config change needed. For a user site repo named `<username>.github.io` the URL is simply `https://<username>.github.io/`.
