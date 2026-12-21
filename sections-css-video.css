@@ -1,0 +1,11 @@
+/* ------------------------------------------------------------------
+   Paste at the END of src/styles/sections.css
+   Makes the video fill its project card, like the cover art does.
+------------------------------------------------------------------- */
+.project__video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #0c0a11;
+}
